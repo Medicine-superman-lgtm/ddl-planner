@@ -1,0 +1,25 @@
+{
+  "name": "focusflow",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "FocusFlow — 防焦虑任务拆解与极简番茄工作台（纯前端，无 API，LocalStorage 持久化）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "framer-motion": "^15.0.1",
+    "lucide-react": "^1.87.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1"
+  }
+}
