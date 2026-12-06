@@ -1,12 +1,12 @@
-const TASKS_KEY = 'focusflow.tasks.v4'
-const SETTINGS_KEY = 'focusflow.settings.v4'
+const TASKS_KEY = 'focusflow.tasks.v5'
+const SETTINGS_KEY = 'focusflow.settings.v5'
 
 export const defaultSettings = {
   lang: 'cn',
-  energy: 'full', // full | tired | idle
-  dailyMinutes: 120, // 全局「每日可用学习时长」，单位为分钟
+  energy: 'full', // idle | tired | full
+  dailyMinutes: 90, // 默认 1.5h（90 分钟）
   strategy: 'balanced', // balanced | priority_front | ramp_up
-  sortBy: 'priority', // priority | deadline
+  sortBy: 'deadline', // deadline | priority
   initialized: false,
 }
 

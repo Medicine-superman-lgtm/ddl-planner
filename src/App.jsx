@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Plus, Sparkles, Play } from 'lucide-react'
-import { Header } from './components/Header.jsx'
-import { EnergyBar } from './components/EnergyBar.jsx'
-import { LoadBar } from './components/LoadBar.jsx'
-import { TaskOverview } from './components/TaskOverview.jsx'
-import { TaskForm } from './components/TaskForm.jsx'
-import { TaskCard } from './components/TaskCard.jsx'
-import { MicrotaskRow } from './components/MicrotaskRow.jsx'
+import { TopNav } from './components/TopNav.jsx'
+import { FullView } from './components/FullView.jsx'
+import { TiredView } from './components/TiredView.jsx'
+import { IdleView } from './components/IdleView.jsx'
 import { PomodoroOverlay } from './components/PomodoroOverlay.jsx'
+import { TaskForm } from './components/TaskForm.jsx'
 import { AiSettingsModal } from './components/AiSettingsModal.jsx'
-import { makeT } from './lib/i18n'
+import { AboutModal } from './components/AboutModal.jsx'
+import { makeT, OFFICIAL_SIGNATURE } from './lib/i18n'
 import { spring, ease } from './lib/motion'
 import { loadTasks, saveTasks, loadSettings, saveSettings } from './lib/store'
 import { buildSamples } from './lib/seed'
@@ -23,15 +21,14 @@ import {
   decomposeWithAi,
 } from './lib/ai'
 import {
-  createManualTask,
+  createSimpleManualTask,
   rescheduleAllWithStrategy,
   autoRebalanceOverdue,
   deferTodayToFuture,
-  rebalanceTask,
+  deferExcessToday,
   computePriority,
   todayStats,
-  loadLevel,
-  recommendMicrotask,
+  getRecommendedQueue,
   getMicrotaskLabel,
 } from './lib/decompose'
 import { todayStr } from './lib/dates'
@@ -39,41 +36,47 @@ import { todayStr } from './lib/dates'
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
   const [tasks, setTasks] = useState(loadTasks)
+  const [selectedTaskId, setSelectedTaskId] = useState(null)
   const [aiConfig, setAiConfig] = useState(loadAiConfig)
   const [quota, setQuota] = useState(getFreeQuota)
   const [formOpen, setFormOpen] = useState(false)
   const [aiModalOpen, setAiModalOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [pomodoro, setPomodoro] = useState(null)
-  const [collapsedIds, setCollapsedIds] = useState(() => new Set())
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
 
-  const lang = settings.lang
+  const lang = settings.lang || 'cn'
+  const energy = settings.energy || 'full'
   const strategy = settings.strategy || 'balanced'
-  const sortBy = settings.sortBy || 'priority'
+  const sortBy = settings.sortBy || 'deadline'
+  const dailyMinutes = settings.dailyMinutes || 90
   const hasByok = hasCustomKey(aiConfig)
   const t = makeT(lang)
 
   const showToast = (msg) => {
     setToast(msg)
     if (toastTimer.current) clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(''), 4200)
+    toastTimer.current = setTimeout(() => setToast(''), 3400)
   }
 
+  // 首次打开自动预置 3 个真实项目示例
   useEffect(() => {
     const cur = loadSettings()
     if (!cur.initialized) {
-      const samples = buildSamples(cur.strategy || 'balanced')
+      const samples = buildSamples()
       saveTasks(samples)
       setTasks(samples)
+      setSelectedTaskId(samples[0]?.id || null)
       const next = { ...cur, initialized: true }
       saveSettings(next)
       setSettings(next)
       return
     }
+    const existing = loadTasks()
     const { tasks: rebalanced, movedCount } = autoRebalanceOverdue(
-      loadTasks(),
+      existing,
       cur.strategy || 'balanced',
     )
     if (movedCount > 0) {
@@ -86,13 +89,12 @@ export default function App() {
   useEffect(() => {
     saveTasks(tasks)
   }, [tasks])
+
   useEffect(() => {
     saveSettings(settings)
   }, [settings])
-  useEffect(() => () => toastTimer.current && clearTimeout(toastTimer.current), [])
 
-  const stats = useMemo(() => todayStats(tasks), [tasks])
-  const level = loadLevel(stats.planned, settings.dailyMinutes)
+  useEffect(() => () => toastTimer.current && clearTimeout(toastTimer.current), [])
 
   const sortedTasks = useMemo(() => {
     const arr = [...tasks]
@@ -109,31 +111,40 @@ export default function App() {
     return arr
   }, [tasks, sortBy])
 
-  const allCollapsed = tasks.length > 0 && tasks.every((tk) => collapsedIds.has(tk.id))
+  const stats = useMemo(() => todayStats(tasks), [tasks])
 
-  const tiredRows = useMemo(() => {
+  // 微累视图数据：今日最优先短时队列 + 今日已完成列表
+  const { priorityQueue, doneTodayRows } = useMemo(() => {
     const today = todayStr()
-    const rows = []
-    for (const task of sortedTasks) {
-      for (const mt of task.microtasks) {
-        if (mt.dueDate && mt.dueDate <= today) rows.push({ task, mt })
+    const todayQueue = getRecommendedQueue(sortedTasks, strategy, { todayOnly: true })
+    const allQueue =
+      todayQueue.length > 0 ? todayQueue : getRecommendedQueue(sortedTasks, strategy)
+
+    const doneRows = []
+    for (const tk of sortedTasks) {
+      for (const m of tk.microtasks) {
+        if (m.completed && m.dueDate && m.dueDate <= today) {
+          doneRows.push({ task: tk, mt: m })
+        }
       }
     }
-    rows.sort((a, b) => {
-      const oa = a.mt.dueDate < today ? 0 : 1
-      const ob = b.mt.dueDate < today ? 0 : 1
-      if (oa !== ob) return oa - ob
-      return a.mt.buffered - b.mt.buffered
-    })
-    return rows
-  }, [sortedTasks])
+    return { priorityQueue: allQueue, doneTodayRows: doneRows }
+  }, [sortedTasks, strategy])
 
-  const recommended = useMemo(() => recommendMicrotask(tasks), [tasks])
+  // 摆烂视图推荐池（按当前排期节奏排列）
+  const idleQueue = useMemo(() => {
+    const qToday = getRecommendedQueue(sortedTasks, strategy, { todayOnly: true })
+    return qToday.length > 0 ? qToday : getRecommendedQueue(sortedTasks, strategy)
+  }, [sortedTasks, strategy])
 
-  const toggleLang = (l) => setSettings((s) => ({ ...s, lang: l }))
   const setEnergy = (e) => setSettings((s) => ({ ...s, energy: e }))
+  const toggleLang = () =>
+    setSettings((s) => ({ ...s, lang: s.lang === 'cn' ? 'en' : 'cn' }))
   const toggleSort = () =>
-    setSettings((s) => ({ ...s, sortBy: s.sortBy === 'priority' ? 'deadline' : 'priority' }))
+    setSettings((s) => ({
+      ...s,
+      sortBy: s.sortBy === 'deadline' ? 'priority' : 'deadline',
+    }))
 
   const changeDaily = (hours) => {
     const minutes = Math.round(hours * 60)
@@ -143,7 +154,92 @@ export default function App() {
   const changeStrategy = (next) => {
     setSettings((s) => ({ ...s, strategy: next }))
     setTasks((ts) => rescheduleAllWithStrategy(ts, next))
-    showToast(t('toast.strategyChanged', { name: t('strategy.' + next) }))
+    showToast(t('toast.rhythmChanged', { name: t('strategy.' + next) }))
+  }
+
+  const handleDeferExcess = () => {
+    const res = deferExcessToday(tasks, dailyMinutes, strategy)
+    if (res.movedCount > 0) {
+      setTasks(res.tasks)
+      showToast(t('toast.deferExcess', { n: res.movedCount, m: res.movedMinutes }))
+    }
+  }
+
+  const handleDeferTaskToday = (taskId) => {
+    let movedDays = 0
+    let movedCount = 0
+    setTasks((ts) =>
+      ts.map((tk) => {
+        if (tk.id !== taskId) return tk
+        const res = deferTodayToFuture(tk, strategy)
+        movedDays = res.daysLeft || 1
+        movedCount = res.deferredCount || 0
+        return res.task
+      }),
+    )
+    if (movedCount > 0) {
+      showToast(t('toast.deferredTask', { d: movedDays }))
+    }
+  }
+
+  const toggleMicrotask = (taskId, microtaskId) => {
+    setTasks((ts) =>
+      ts.map((tk) =>
+        tk.id !== taskId
+          ? tk
+          : {
+              ...tk,
+              microtasks: tk.microtasks.map((m) =>
+                m.id !== microtaskId
+                  ? m
+                  : {
+                      ...m,
+                      completed: !m.completed,
+                      elapsed: m.completed ? 0 : m.buffered,
+                    },
+              ),
+            },
+      ),
+    )
+  }
+
+  const completeSingleItem = (taskId, microtaskId) => {
+    setTasks((ts) =>
+      ts.map((tk) =>
+        tk.id !== taskId
+          ? tk
+          : {
+              ...tk,
+              microtasks: tk.microtasks.map((m) =>
+                m.id !== microtaskId
+                  ? m
+                  : { ...m, completed: true, elapsed: m.buffered },
+              ),
+            },
+      ),
+    )
+    setPomodoro(null)
+    showToast(t('idle.doneToast'))
+  }
+
+  const deleteTask = (taskId) => {
+    setTasks((ts) => {
+      const next = ts.filter((x) => x.id !== taskId)
+      if (selectedTaskId === taskId) {
+        setSelectedTaskId(next[0]?.id || null)
+      }
+      return next
+    })
+  }
+
+  const startFocus = (task, mt, forceMinutes = null) => {
+    setPomodoro({
+      taskId: task.id,
+      microtaskId: mt.id,
+      taskName: task.name,
+      microtaskLabel: getMicrotaskLabel(mt, lang, t),
+      minutes: forceMinutes || mt.nominal || 15,
+    })
   }
 
   const handleSaveAiConfig = (next) => {
@@ -151,34 +247,30 @@ export default function App() {
     setAiModalOpen(false)
     showToast(t('ai.modal.savedToast'))
   }
+
   const handleClearAiConfig = () => {
     setAiConfig(clearAiConfig())
     setQuota(getFreeQuota())
     showToast(t('ai.modal.clearedToast'))
   }
 
-  const openForm = () => {
-    setQuota(getFreeQuota())
-    setFormOpen(true)
-  }
-
-  // 返回 { ok:true } 关闭表单；{ ok:false } 由表单内联提示（不再降级到旧规则引擎）
-  const handleSubmit = async (data) => {
+  const handleSubmitTask = async (data) => {
     setSubmitting(true)
     try {
       if (data.mode === 'manual') {
-        const task = createManualTask({
+        const created = createSimpleManualTask({
           name: data.name,
           type: data.type,
           deadline: data.deadline,
           importance: data.importance,
           strategy,
-          phases: data.phases,
-          dailyMinutes: Math.round(data.dailyHours * 60),
+          stepsText: data.stepsText,
+          dailyMinutes,
         })
-        setTasks((ts) => [...ts, task])
+        setTasks((ts) => [created, ...ts])
+        setSelectedTaskId(created.id)
         setFormOpen(false)
-        showToast(t('toast.manualOk'))
+        showToast(t('toast.manualCreated'))
         return { ok: true }
       }
 
@@ -188,7 +280,7 @@ export default function App() {
         deadline: data.deadline,
         importance: data.importance,
         strategy,
-        dailyMinutes: Math.round(data.dailyHours * 60),
+        dailyMinutes,
         lang,
         description: data.description,
         extractedFileText: data.extractedFileText,
@@ -198,208 +290,74 @@ export default function App() {
       if (result.quota) setQuota(result.quota)
       if (!result.ok) return result
 
-      setTasks((ts) => [...ts, result.task])
+      setTasks((ts) => [result.task, ...ts])
+      setSelectedTaskId(result.task.id)
       setFormOpen(false)
-      if (result.visionFallback) {
-        showToast(t('toast.visionFallback'))
-      } else if (result.engine === 'ai_byok') {
-        showToast(t('toast.aiByokOk', { model: result.model || 'AI' }))
-      } else {
-        showToast(
-          t('toast.aiBuiltinOk', { remain: result.quota.remaining, limit: result.quota.limit }),
-        )
-      }
+      showToast(result.visionFallback ? t('toast.visionFallback') : t('toast.aiCreated'))
       return { ok: true }
     } finally {
       setSubmitting(false)
     }
   }
 
-  const toggleMicrotask = (taskId, microtaskId) => {
-    setTasks((ts) =>
-      ts.map((task) =>
-        task.id !== taskId
-          ? task
-          : {
-              ...task,
-              microtasks: task.microtasks.map((m) =>
-                m.id !== microtaskId
-                  ? m
-                  : { ...m, completed: !m.completed, elapsed: m.completed ? 0 : m.buffered },
-              ),
-            },
-      ),
-    )
+  const restoreSamples = () => {
+    const samples = buildSamples()
+    setTasks(samples)
+    setSelectedTaskId(samples[0]?.id || null)
+    showToast(t('toast.sampleRestored'))
   }
 
-  const deleteTask = (taskId) => {
-    setTasks((ts) => ts.filter((x) => x.id !== taskId))
-    setCollapsedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(taskId)
-      return next
-    })
-  }
-
-  const cycleImportance = (taskId, nextImp) =>
-    setTasks((ts) => ts.map((task) => (task.id === taskId ? { ...task, importance: nextImp } : task)))
-
-  const handleDeferTaskToday = (taskId) => {
-    let feedback = ''
-    setTasks((ts) =>
-      ts.map((task) => {
-        if (task.id !== taskId) return task
-        const res = deferTodayToFuture(task, strategy)
-        if (res.reason === 'at_deadline') {
-          feedback = t('toast.atDeadline')
-          return task
-        }
-        if (res.deferredCount > 0) {
-          feedback = t('toast.deferred', { n: res.deferredCount, d: res.daysLeft })
-        }
-        return res.task
-      }),
-    )
-    if (feedback) showToast(feedback)
-  }
-
-  const handleDeferAllToday = () => {
-    let totalDeferred = 0
-    let maxDays = 0
-    let blocked = 0
-    setTasks((ts) =>
-      ts.map((task) => {
-        const res = deferTodayToFuture(task, strategy)
-        if (res.reason === 'at_deadline') {
-          blocked += 1
-          return task
-        }
-        if (res.deferredCount > 0) {
-          totalDeferred += res.deferredCount
-          maxDays = Math.max(maxDays, res.daysLeft)
-        }
-        return res.task
-      }),
-    )
-    if (totalDeferred > 0) showToast(t('toast.deferred', { n: totalDeferred, d: maxDays }))
-    else if (blocked > 0) showToast(t('toast.atDeadline'))
-  }
-
-  const handleRebalanceTask = (taskId) => {
-    setTasks((ts) => ts.map((task) => (task.id === taskId ? rebalanceTask(task, strategy) : task)))
-    showToast(t('toast.rebalanced'))
-  }
-
-  const toggleCollapseCard = (taskId) =>
-    setCollapsedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(taskId)) next.delete(taskId)
-      else next.add(taskId)
-      return next
-    })
-
-  const toggleCollapseAll = () =>
-    setCollapsedIds(allCollapsed ? new Set() : new Set(tasks.map((tk) => tk.id)))
-
-  const focusTaskCard = (taskId) => {
-    setSettings((s) => (s.energy !== 'full' ? { ...s, energy: 'full' } : s))
-    setCollapsedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(taskId)
-      return next
-    })
-    setTimeout(() => {
-      const el = document.getElementById(`task-card-${taskId}`)
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 360)
-  }
-
-  const startPomodoro = (task, mt, mode) =>
-    setPomodoro({
-      mode,
-      taskId: task.id,
-      microtaskId: mt.id,
-      taskName: task.name,
-      microtaskLabel: getMicrotaskLabel(mt, lang, t),
-    })
-
-  const completeFocus = (taskId, microtaskId, minutes) => {
-    setTasks((ts) =>
-      ts.map((task) =>
-        task.id !== taskId
-          ? task
-          : {
-              ...task,
-              microtasks: task.microtasks.map((m) => {
-                if (m.id !== microtaskId) return m
-                const elapsed = (m.elapsed || 0) + minutes
-                return { ...m, elapsed, completed: elapsed >= m.buffered }
-              }),
-            },
-      ),
-    )
-  }
-
-  const loadSample = () => {
-    setTasks(buildSamples(strategy))
-    setCollapsedIds(new Set())
-  }
-  const clearAll = () => {
+  const clearAllTasks = () => {
     setTasks([])
-    setCollapsedIds(new Set())
+    setSelectedTaskId(null)
+    showToast(t('toast.cleared'))
   }
 
-  const quotaBanner = !hasByok && (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-black/[0.05] bg-white/70 px-4 py-2.5 text-[13px] text-ink-soft">
-      <span className="flex items-center gap-2">
-        <Sparkles size={14} className="shrink-0 text-brand" />
-        {quota.remaining > 0
-          ? t('ai.quota.freeBanner', { remain: quota.remaining, limit: quota.limit })
-          : t('ai.quota.exhaustedBanner', { limit: quota.limit })}
-      </span>
-      <button
-        type="button"
-        onClick={() => setAiModalOpen(true)}
-        className="font-semibold text-brand-deep underline-offset-2 hover:underline"
-      >
-        {t('header.aiSettings')}
-      </button>
-    </div>
-  )
-
-  const energy = settings.energy
+  const openNewForm = () => {
+    setQuota(getFreeQuota())
+    setFormOpen(true)
+  }
 
   return (
-    <div className="min-h-screen pb-24">
-      <Header
+    <div className=" flex min-h-screen flex-col">
+      <TopNav
         t={t}
-        lang={lang}
-        onToggleLang={toggleLang}
-        onLoadSample={loadSample}
-        onClear={clearAll}
-        onOpenAiSettings={() => setAiModalOpen(true)}
+        energy={energy}
+        onEnergyChange={setEnergy}
+        stats={stats}
+        dailyMinutes={dailyMinutes}
+        strategy={strategy}
+        onDailyChange={changeDaily}
+        onStrategyChange={changeStrategy}
+        onDeferExcess={handleDeferExcess}
+        onNewTask={openNewForm}
         hasByok={hasByok}
-        hasTasks={tasks.length > 0}
+        quota={quota}
+        onOpenAiSettings={() => setAiModalOpen(true)}
+        onToggleLang={toggleLang}
+        onOpenAbout={() => setAboutOpen(true)}
+        onRestoreSample={restoreSamples}
+        onClearAll={clearAllTasks}
       />
 
+      {/* 底部深灰圆角轻提示胶囊 */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            key="toast"
+            key="v5-toast"
             initial={{ opacity: 0, y: 14, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: 8, x: '-50%' }}
             transition={spring}
-            className="fixed bottom-6 left-1/2 z-[60] max-w-[90vw] rounded-full bg-ink/90 px-5 py-2.5 text-center text-[14px] font-medium text-white shadow-lg backdrop-blur"
+            className="fixed bottom-7 left-1/2 z-[60] max-w-[90vw] rounded-full bg-[#252B27]/95 px-5 py-2.5 text-center text-[13.5px] font-medium text-white shadow-lg backdrop-blur"
           >
             {toast}
           </motion.div>
         )}
       </AnimatePresence>
 
-      <main className="mx-auto w-full max-w-5xl px-4 pt-7 sm:px-8">
-        {tasks.length > 0 && <EnergyBar t={t} value={energy} onChange={setEnergy} />}
-
+      {/* 主内容视图 */}
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 sm:px-6 sm:pt-8">
         <AnimatePresence mode="wait" initial={false}>
           {tasks.length === 0 ? (
             <motion.div
@@ -408,128 +366,116 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={ease}
+              className="mx-auto max-w-lg pt-8"
             >
-              {quotaBanner}
-              <EmptyState t={t} onNew={openForm} onSample={loadSample} />
+              <div className="notes-card rounded-[32px] px-8 py-14 text-center">
+                <h2 className="text-[20px] font-semibold tracking-tight text-ink">
+                  {t('empty.title')}
+                </h2>
+                <p className="mt-2 text-[14px] leading-relaxed text-mut">{t('empty.desc')}</p>
+                <div className="mt-7 flex flex-wrap justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={openNewForm}
+                    className="rounded-full bg-brand px-6 py-2.5 text-[14px] font-semibold text-white transition hover:bg-brand-deep"
+                  >
+                    {t('empty.new')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={restoreSamples}
+                    className="rounded-full border border-black/[0.08] bg-white px-6 py-2.5 text-[14px] font-medium text-ink-soft transition hover:bg-fog"
+                  >
+                    {t('empty.sample')}
+                  </button>
+                </div>
+              </div>
             </motion.div>
           ) : energy === 'idle' ? (
-            // 摆烂模式：其余内容淡出，单张 15 分钟微任务卡平滑居中放大浮现
             <motion.div
               key="idle"
-              initial={{ opacity: 0, scale: 0.9, y: 18 }}
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96 }}
+              exit={{ opacity: 0, scale: 0.98 }}
               transition={spring}
-              className="flex min-h-[52vh] items-center justify-center"
+              className="flex min-h-[54vh] items-center justify-center py-4"
             >
-              <IdleView t={t} lang={lang} recommended={recommended} onStart={startPomodoro} />
+              <IdleView
+                t={t}
+                lang={lang}
+                queue={idleQueue}
+                onStart15={(tk, mt) => startFocus(tk, mt, 15)}
+                onCompleteItem={completeSingleItem}
+              />
+            </motion.div>
+          ) : energy === 'tired' ? (
+            <motion.div
+              key="tired"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={ease}
+              className="py-2"
+            >
+              <TiredView
+                t={t}
+                lang={lang}
+                priorityRows={priorityQueue}
+                doneTodayRows={doneTodayRows}
+                onToggleMicrotask={toggleMicrotask}
+                onStartFocus={(tk, mt) => startFocus(tk, mt)}
+              />
             </motion.div>
           ) : (
             <motion.div
-              key="work"
+              key="full"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={ease}
             >
-              {quotaBanner}
-              <LoadBar
-                t={t}
-                lang={lang}
-                stats={stats}
-                level={level}
-                dailyMinutes={settings.dailyMinutes}
-                strategy={strategy}
-                onDailyChange={changeDaily}
-                onStrategyChange={changeStrategy}
-                onDeferAllToday={handleDeferAllToday}
-              />
-              <TaskOverview
+              <FullView
                 t={t}
                 lang={lang}
                 tasks={sortedTasks}
+                selectedId={selectedTaskId}
                 sortBy={sortBy}
-                allCollapsed={allCollapsed}
+                onSelectTask={setSelectedTaskId}
                 onToggleSort={toggleSort}
-                onToggleCollapseAll={toggleCollapseAll}
-                onSelectTask={focusTaskCard}
-                onNewTask={openForm}
+                onToggleMicrotask={toggleMicrotask}
+                onStartFocus={(tk, mt) => startFocus(tk, mt)}
+                onDeferTaskToday={handleDeferTaskToday}
                 onDeleteTask={deleteTask}
               />
-
-              {energy === 'tired' ? (
-                <TiredView
-                  t={t}
-                  lang={lang}
-                  rows={tiredRows}
-                  onToggle={toggleMicrotask}
-                  onStart={startPomodoro}
-                />
-              ) : (
-                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-                  <AnimatePresence initial={false}>
-                    {sortedTasks.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        t={t}
-                        lang={lang}
-                        task={task}
-                        collapsed={collapsedIds.has(task.id)}
-                        onToggleCollapse={toggleCollapseCard}
-                        onToggle={toggleMicrotask}
-                        onStart={startPomodoro}
-                        onDelete={deleteTask}
-                        onCycleImportance={cycleImportance}
-                        onDeferToday={handleDeferTaskToday}
-                        onRebalance={handleRebalanceTask}
-                      />
-                    ))}
-                  </AnimatePresence>
-                </div>
-              )}
             </motion.div>
           )}
         </AnimatePresence>
       </main>
 
-      <AnimatePresence>
-        {!formOpen && energy !== 'idle' && (
-          <motion.button
-            key="fab"
-            type="button"
-            onClick={openForm}
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            whileTap={{ scale: 0.95 }}
-            transition={spring}
-            className="fixed bottom-6 right-5 z-30 flex items-center gap-2 rounded-full bg-brand px-5 py-3 text-[15px] font-semibold text-white shadow-[0_14px_30px_-12px_rgba(47,111,98,0.6)] hover:bg-brand-deep sm:right-6"
-          >
-            <Plus size={18} />
-            {t('new.task')}
-          </motion.button>
-        )}
-      </AnimatePresence>
-
-      <footer className="mx-auto w-full max-w-5xl px-5 pb-10 pt-12 text-center sm:px-8">
-        <p className="text-[13px] font-medium text-mut">{t('footer.signature')}</p>
+      {/* 作品首页底部：完整展示比赛官方统一中英双语署名（逐字一致，克制留白） */}
+      <footer className="mx-auto w-full max-w-5xl px-4 pb-10 pt-14 text-center sm:px-6">
+        <div className="mx-auto max-w-xl border-t border-line/80 pt-6 text-[12px] leading-relaxed text-mut">
+          <div className="font-medium text-ink-soft">{OFFICIAL_SIGNATURE.zhTitle}</div>
+          <div>{OFFICIAL_SIGNATURE.zhOrg}</div>
+          <div className="mt-1.5 font-medium text-ink-soft">{OFFICIAL_SIGNATURE.enTitle}</div>
+          <div>{OFFICIAL_SIGNATURE.enLine1}</div>
+          <div>{OFFICIAL_SIGNATURE.enLine2}</div>
+          <div>{OFFICIAL_SIGNATURE.enLine3}</div>
+        </div>
       </footer>
 
       <AnimatePresence>
         {formOpen && (
           <TaskForm
-            key="form"
+            key="task-form"
             t={t}
-            lang={lang}
             strategy={strategy}
             hasByok={hasByok}
             quota={quota}
             submitting={submitting}
-            dailyHours={settings.dailyMinutes / 60}
-            onDailyChange={changeDaily}
             onOpenAiSettings={() => setAiModalOpen(true)}
             onCancel={() => setFormOpen(false)}
-            onSubmit={handleSubmit}
+            onSubmit={handleSubmitTask}
           />
         )}
       </AnimatePresence>
@@ -537,7 +483,7 @@ export default function App() {
       <AnimatePresence>
         {aiModalOpen && (
           <AiSettingsModal
-            key="ai"
+            key="ai-modal"
             t={t}
             config={aiConfig}
             quota={quota}
@@ -549,115 +495,22 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence>
+        {aboutOpen && (
+          <AboutModal key="about-modal" t={t} onClose={() => setAboutOpen(false)} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {pomodoro && (
           <PomodoroOverlay
             key="pomodoro"
             t={t}
             pomodoro={pomodoro}
             onClose={() => setPomodoro(null)}
-            onCompleteFocus={completeFocus}
+            onCompleteTask={completeSingleItem}
           />
         )}
       </AnimatePresence>
-    </div>
-  )
-}
-
-function EmptyState({ t, onNew, onSample }) {
-  return (
-    <div className="notes-card flex flex-col items-center rounded-3xl px-6 py-16 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
-        <Sparkles size={24} />
-      </div>
-      <h2 className="mt-4 text-[20px] font-semibold tracking-tight text-ink">{t('empty.title')}</h2>
-      <p className="mt-2 max-w-md text-[15px] leading-relaxed text-mut">{t('empty.desc')}</p>
-      <div className="mt-7 flex flex-wrap justify-center gap-3">
-        <button
-          type="button"
-          onClick={onNew}
-          className="rounded-full bg-brand px-6 py-2.5 text-[15px] font-semibold text-white transition hover:bg-brand-deep"
-        >
-          {t('empty.cta')}
-        </button>
-        <button
-          type="button"
-          onClick={onSample}
-          className="rounded-full border border-black/[0.08] bg-white px-6 py-2.5 text-[15px] font-medium text-ink-soft transition hover:border-mb hover:text-mb-deep"
-        >
-          {t('empty.sample')}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function IdleView({ t, lang, recommended, onStart }) {
-  if (!recommended) {
-    return (
-      <div className="flex w-full max-w-xl flex-col items-center rounded-3xl border border-brand/20 bg-brand-soft px-6 py-14 text-center">
-        <div className="text-3xl">✦</div>
-        <h2 className="mt-3 text-[20px] font-semibold text-ink">{t('idle.doneTitle')}</h2>
-        <p className="mt-1.5 text-[15px] text-mut">{t('idle.doneSub')}</p>
-      </div>
-    )
-  }
-  const { task, mt } = recommended
-  const label = getMicrotaskLabel(mt, lang, t)
-  return (
-    <div className="w-full max-w-xl">
-      <div className="mb-5 text-center">
-        <h2 className="text-[22px] font-semibold tracking-tight text-ink">{t('idle.title')}</h2>
-        <p className="mt-1 text-[14px] text-mut">{t('idle.subtitle')}</p>
-      </div>
-      <div className="notes-card rounded-[28px] p-8 text-center">
-        <span className="inline-flex rounded-full bg-brand-soft px-3.5 py-1 text-[13px] font-medium text-brand-deep">
-          {t('idle.recommend')}
-        </span>
-        <div className="mt-5 text-[14px] font-medium text-mut">{task.name}</div>
-        <div className="mt-1.5 text-[21px] font-semibold leading-snug tracking-tight text-ink">
-          {label}
-        </div>
-        <div className="mt-2 text-[13px] text-mut">{t('idle.hint15')}</div>
-        <motion.button
-          type="button"
-          onClick={() => onStart(task, mt, 'focus15')}
-          whileTap={{ scale: 0.96 }}
-          transition={spring}
-          className="mt-7 inline-flex items-center gap-2 rounded-full bg-brand px-7 py-3 text-[15px] font-semibold text-white shadow-[0_14px_30px_-12px_rgba(47,111,98,0.6)] hover:bg-brand-deep"
-        >
-          <Play size={16} fill="currentColor" />
-          {t('idle.start')}
-        </motion.button>
-      </div>
-    </div>
-  )
-}
-
-function TiredView({ t, lang, rows, onToggle, onStart }) {
-  if (rows.length === 0) {
-    return (
-      <div className="rounded-2xl border border-warn/25 bg-warn-soft px-6 py-12 text-center">
-        <p className="text-[15px] text-ink-soft">{t('idle.doneSub')}</p>
-      </div>
-    )
-  }
-  return (
-    <div className="notes-card rounded-2xl p-4 sm:p-6">
-      <div className="space-y-2.5">
-        {rows.map(({ task, mt }) => (
-          <MicrotaskRow
-            key={mt.id}
-            t={t}
-            lang={lang}
-            task={task}
-            mt={mt}
-            showDate={false}
-            showTaskName
-            onToggle={onToggle}
-            onStart={onStart}
-          />
-        ))}
-      </div>
     </div>
   )
 }

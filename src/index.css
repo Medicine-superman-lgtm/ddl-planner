@@ -1,23 +1,23 @@
 @import "tailwindcss";
 
 @theme {
-  --color-fog: #f7f7f4;
-  --color-paper: #fafaf8;
+  --color-fog: #f4f6f3;
+  --color-paper: #f8f9f7;
   --color-card: #ffffff;
-  --color-ink: #1d1d1b;
-  --color-ink-soft: #4f4f4a;
-  --color-mut: #8b8b84;
-  --color-line: #ebebe6;
-  --color-brand: #2f6f62;
-  --color-brand-deep: #235449;
-  --color-brand-soft: #eaf2ef;
-  --color-mb: #5b6f9a;
-  --color-mb-deep: #435580;
-  --color-mb-soft: #eef0f6;
-  --color-warn: #b07d3e;
-  --color-warn-soft: #f9f0e3;
-  --color-danger: #c0624d;
-  --color-danger-soft: #faece8;
+  --color-ink: #1c221e;
+  --color-ink-soft: #4c5650;
+  --color-mut: #87918a;
+  --color-line: #e6eae5;
+  --color-brand: #2e6b52;
+  --color-brand-deep: #22533f;
+  --color-brand-soft: #e6f0eb;
+  --color-mb: #546f8c;
+  --color-mb-deep: #3d5670;
+  --color-mb-soft: #edf1f5;
+  --color-warn: #b47b2b;
+  --color-warn-soft: #fdf4e3;
+  --color-danger: #c2544d;
+  --color-danger-soft: #fbeceb;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -34,52 +34,55 @@ body {
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.6;
-  letter-spacing: -0.003em;
-  font-variant-numeric: tabular-nums; /* 倒计时 / 天数 / 耗时 / 百分比等宽数字，防跳动 */
+  letter-spacing: -0.004em;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   min-height: 100vh;
   overflow-x: hidden;
 }
 
-/* Things 3 / Craft 式卡片：纯白 + 极细半透明描边 + 柔和弥散投影 */
 .notes-card {
   background-color: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  border: 1px solid rgba(24, 36, 28, 0.06);
   box-shadow:
-    0 1px 2px rgba(20, 20, 18, 0.025),
-    0 12px 32px -16px rgba(20, 20, 18, 0.09);
+    0 1px 2px rgba(20, 28, 22, 0.02),
+    0 12px 32px -18px rgba(20, 28, 22, 0.07);
+}
+
+.float-pill-bar {
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(24, 36, 28, 0.065);
+  box-shadow:
+    0 2px 6px rgba(20, 28, 22, 0.03),
+    0 14px 36px -14px rgba(20, 28, 22, 0.09);
+}
+
+.popover-shadow {
+  background-color: #ffffff;
+  border: 1px solid rgba(24, 36, 28, 0.075);
+  box-shadow:
+    0 4px 12px rgba(20, 28, 22, 0.05),
+    0 24px 56px -16px rgba(20, 28, 22, 0.16);
 }
 
 .sheet-shadow {
   box-shadow:
-    0 2px 6px rgba(20, 20, 18, 0.04),
-    0 32px 80px -24px rgba(20, 20, 18, 0.22);
+    0 2px 6px rgba(20, 28, 22, 0.04),
+    0 32px 80px -24px rgba(20, 28, 22, 0.22);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #dcdad2 transparent;
+  scrollbar-color: #d5dcd6 transparent;
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #dcdad2;
+  background: #d5dcd6;
   border-radius: 8px;
-}
-
-input[type="range"] {
-  accent-color: var(--color-brand);
-}
-
-.anim-pop {
-  animation: pop-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-@keyframes pop-in {
-  0% { opacity: 0; transform: translateY(6px) scale(0.99); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {

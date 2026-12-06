@@ -1,68 +1,168 @@
-import { createManualTask, createTaskFromSteps } from './decompose'
+import { createTaskFromSteps } from './decompose'
 import { todayStr, addDays } from './dates'
-import { round5 } from './format'
 
-const s = (stageLabel, titleCn, titleEn, nominal) => ({
-  stageLabel,
-  titleCn,
-  titleEn,
-  nominal,
-  buffered: Math.min(55, round5(nominal * 1.2)),
-})
+// 默认预置 3 个真实大学生项目示例：
+// 1. 计算机网络期末复习（含考纲梳理 / 核心章节精读 / 历年真题模考 3 阶段，1/4 已完成，合计 1 小时 10 分）
+// 2. 多模态评测论文初稿收尾
+// 3. 实习双周组会汇报 Slides
+// 今日总负荷精准设计为 95m（超出默认 1.5h=90m 上限 5m），打开即可直观体验「◯ 超 5m」与一键温和顺延！
+export function buildSamples() {
+  const d0 = todayStr()
+  const d1 = addDays(d0, 1)
+  const d2 = addDays(d0, 2)
+  const d3 = addDays(d0, 3)
+  const d4 = addDays(d0, 4)
 
-// 示例数据：两个「手动比例拆解」任务 + 一个「AI 风格」具体步骤任务
-export function buildSamples(strategy = 'balanced') {
   return [
-    createManualTask({
-      id: 'sample-exam',
-      name: '期末专业课复习（药理学 + 病理学）',
+    createTaskFromSteps({
+      id: 'sample-net',
+      name: '计算机网络期末复习',
       type: 'exam',
-      deadline: addDays(todayStr(), 5),
+      deadline: addDays(d0, 5),
       importance: 'high',
-      strategy,
-      dailyMinutes: 90,
-      phases: [
-        { id: 'ex1', name: '考纲梳理', weight: 15 },
-        { id: 'ex2', name: '章节精读', weight: 45 },
-        { id: 'ex3', name: '真题演练', weight: 30 },
-        { id: 'ex4', name: '考前复盘', weight: 10 },
+      aiSource: 'sample',
+      preserveDates: true,
+      steps: [
+        {
+          id: 'net-1',
+          stageLabel: '考纲梳理',
+          titleCn: '梳理五层协议栈高频考点与题型分值',
+          titleEn: 'Map 5-layer protocol stack key topics & weights',
+          nominal: 15,
+          dueDate: d0,
+          completed: true,
+        },
+        {
+          id: 'net-2',
+          stageLabel: '考纲梳理',
+          titleCn: '整理子网划分 CIDR 与路由表计算速查卡',
+          titleEn: 'Summarize CIDR subnetting & routing cheat sheet',
+          nominal: 20,
+          dueDate: d0,
+          completed: false,
+        },
+        {
+          id: 'net-3',
+          stageLabel: '核心章节精读',
+          titleCn: '精读 TCP 流量控制、拥塞控制与三次握手',
+          titleEn: 'Review TCP flow/congestion control & handshake',
+          nominal: 20,
+          dueDate: d1,
+          completed: false,
+        },
+        {
+          id: 'net-4',
+          stageLabel: '历年真题模考',
+          titleCn: '限时刷近两年期末真题计算大题并订正',
+          titleEn: 'Timed drill on past 2 years exam problems',
+          nominal: 15,
+          dueDate: d2,
+          completed: false,
+        },
       ],
     }),
+
     createTaskFromSteps({
       id: 'sample-paper',
-      name: '3000字病理学综述论文',
+      name: '多模态评测论文初稿收尾',
       type: 'paper',
-      deadline: addDays(todayStr(), 12),
+      deadline: addDays(d0, 7),
       importance: 'high',
-      strategy,
       aiSource: 'sample',
+      preserveDates: true,
       steps: [
-        s('选题', '确定综述主题并写出 3 个研究问题', 'Pick a topic and write 3 research questions', 30),
-        s('文献', '检索近 5 年高引文献并筛出 8 篇精读', 'Search recent papers and shortlist 8', 45),
-        s('文献', '精读前 4 篇，摘录方法与关键结论', 'Deep-read first 4 papers', 45),
-        s('文献', '精读后 4 篇，标出各家观点分歧', 'Deep-read last 4 papers', 45),
-        s('大纲', '搭好三级标题与各节字数分配', 'Draft outline and word budget', 30),
-        s('初稿', '写引言与研究背景', 'Write the introduction', 40),
-        s('初稿', '写文献综述主体（上）', 'Draft review body (1)', 45),
-        s('初稿', '写文献综述主体（下）', 'Draft review body (2)', 45),
-        s('初稿', '写讨论、局限与结论', 'Write discussion and conclusion', 40),
-        s('修改', '通读润色，统一术语与引用格式', 'Polish and unify citations', 40),
+        {
+          id: 'pap-1',
+          stageLabel: '实验图表',
+          titleCn: '核对主实验与消融表格指标并导出矢量图',
+          titleEn: 'Verify main & ablation tables and export vector plots',
+          nominal: 25,
+          dueDate: d0,
+          completed: false,
+        },
+        {
+          id: 'pap-2',
+          stageLabel: '实验图表',
+          titleCn: '挑选 3 组典型失败案例制作定性对比图',
+          titleEn: 'Select 3 failure cases for qualitative figure',
+          nominal: 15,
+          dueDate: d0,
+          completed: false,
+        },
+        {
+          id: 'pap-3',
+          stageLabel: '初稿撰写',
+          titleCn: '补齐 Error Analysis 与 Limitations 小节段落',
+          titleEn: 'Draft Error Analysis and Limitations paragraphs',
+          nominal: 25,
+          dueDate: d1,
+          completed: false,
+        },
+        {
+          id: 'pap-4',
+          stageLabel: '初稿撰写',
+          titleCn: '收敛 Abstract 与 Conclusion 核心贡献表述',
+          titleEn: 'Tighten Abstract and Conclusion contributions',
+          nominal: 20,
+          dueDate: d2,
+          completed: false,
+        },
+        {
+          id: 'pap-5',
+          stageLabel: '通读润色',
+          titleCn: '统一全文符号命名并检查 BibTeX 引用格式',
+          titleEn: 'Unify notation and check BibTeX citations',
+          nominal: 20,
+          dueDate: d4,
+          completed: false,
+        },
       ],
     }),
-    createManualTask({
-      id: 'sample-speech',
-      name: '课程小组答辩 Pre',
+
+    createTaskFromSteps({
+      id: 'sample-slides',
+      name: '实习双周组会汇报 Slides',
       type: 'speech',
-      deadline: addDays(todayStr(), 3),
+      deadline: addDays(d0, 3),
       importance: 'medium',
-      strategy,
-      dailyMinutes: 60,
-      phases: [
-        { id: 'sp1', name: '素材整理', weight: 20 },
-        { id: 'sp2', name: '讲稿撰写', weight: 30 },
-        { id: 'sp3', name: 'PPT 制作', weight: 30 },
-        { id: 'sp4', name: '排练答疑', weight: 20 },
+      aiSource: 'sample',
+      preserveDates: true,
+      steps: [
+        {
+          id: 'sld-1',
+          stageLabel: '框架梳理',
+          titleCn: '汇总两周线上指标变化与待讨论阻塞点',
+          titleEn: 'Collect biweekly metric deltas & blockers',
+          nominal: 20,
+          dueDate: d0,
+          completed: false,
+        },
+        {
+          id: 'sld-2',
+          stageLabel: '页面制作',
+          titleCn: '完成核心结果对比页与下周计划页排版',
+          titleEn: 'Build key results comparison & next-steps slides',
+          nominal: 20,
+          dueDate: d1,
+          completed: false,
+        },
+        {
+          id: 'sld-3',
+          stageLabel: '顺词彩排',
+          titleCn: '按 8 分钟计时过一遍口播衔接词',
+          titleEn: 'Run an 8-minute timed speaking rehearsal',
+          nominal: 15,
+          dueDate: d3,
+          completed: false,
+        },
       ],
     }),
   ]
 }
+
+export const SAMPLE_SYLLABUS_TEXT = `【计算机网络期末复习提纲（示例）】
+1. 体系结构（10%）：OSI 与五层模型对比、时延与吞吐量计算；
+2. 数据链路层（20%）：CSMA/CD、CRC 循环冗余校验、交换机自学习表；
+3. 网络层（35%）：IPv4 子网划分与 CIDR 聚合、RIP/OSPF 路由协议、NAT；
+4. 传输层（25%）：TCP 三次握手与四次挥手、滑动窗口、慢开始与拥塞避免；
+5. 应用层（10%）：DNS 递归/迭代解析流程、HTTP/1.1 与 HTTPS。`

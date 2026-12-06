@@ -1,8 +1,8 @@
 import { todayStr, daysBetween } from './dates'
 import { createTaskFromSteps } from './decompose'
 
-const AI_CONFIG_KEY = 'focusflow.ai.config.v4'
-const AI_QUOTA_KEY = 'focusflow.ai.quota.v4'
+const AI_CONFIG_KEY = 'focusflow.ai.config.v5'
+const AI_QUOTA_KEY = 'focusflow.ai.quota.v5'
 
 export const DAILY_FREE_LIMIT = 5
 const REQUEST_TIMEOUT_MS = 12000

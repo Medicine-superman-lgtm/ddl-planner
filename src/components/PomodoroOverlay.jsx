@@ -1,26 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { X, Play, Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react'
-import { playStart, playChime, toggleNoise, stopNoise, isNoiseOn } from '../lib/audio'
+import { ArrowLeft } from 'lucide-react'
+import { playChime } from '../lib/audio'
 import { spring } from '../lib/motion'
-import { SegmentedControl } from './SegmentedControl.jsx'
 
-const DUR = { focus25: 25 * 60, focus15: 15 * 60, break5: 5 * 60 }
-const MODES = ['focus25', 'focus15', 'break5']
-
-function mmss(s) {
+function mmss(sec) {
+  const s = Math.max(0, Math.floor(sec))
   const m = Math.floor(s / 60)
-  const ss = s % 60
-  return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+  const r = s % 60
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
 }
 
-export function PomodoroOverlay({ t, pomodoro, onClose, onCompleteFocus }) {
-  const [mode, setMode] = useState(pomodoro.mode)
-  const [remaining, setRemaining] = useState(DUR[pomodoro.mode])
-  const [running, setRunning] = useState(false)
-  const [phase, setPhase] = useState('idle') // idle | running | paused | done
-  const [noise, setNoise] = useState(isNoiseOn())
-  const completedRef = useRef(false)
+// 极简无干扰番茄钟视图（严格落实 User A 反馈：无白噪音按钮、无时长切换器、无设置项）
+// 画面居中仅保留 3 个核心元素：1) 微任务标题  2) 细线深绿进度环 + 等宽大倒计时（点击暂停/继续）  3) 重置 / 完成 胶囊按钮
+export function PomodoroOverlay({ t, pomodoro, onClose, onCompleteTask }) {
+  const totalSec = Math.max(60, (pomodoro.minutes || 15) * 60)
+  const [remaining, setRemaining] = useState(totalSec)
+  const [running, setRunning] = useState(true)
+  const doneRef = useRef(false)
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   useEffect(() => {
     if (!running) return undefined
@@ -37,187 +42,119 @@ export function PomodoroOverlay({ t, pomodoro, onClose, onCompleteFocus }) {
   }, [running])
 
   useEffect(() => {
-    if (remaining === 0 && running && !completedRef.current) {
-      completedRef.current = true
+    if (remaining === 0 && !doneRef.current) {
+      doneRef.current = true
       setRunning(false)
-      setPhase('done')
-      if (mode.startsWith('focus')) {
-        const mins = mode === 'focus25' ? 25 : 15
-        playChime('complete')
-        onCompleteFocus(pomodoro.taskId, pomodoro.microtaskId, mins)
-      } else {
-        playChime('break')
-      }
+      playChime('complete')
+      onCompleteTask(pomodoro.taskId, pomodoro.microtaskId)
     }
-  }, [remaining, running, mode, pomodoro, onCompleteFocus])
+  }, [remaining, pomodoro, onCompleteTask])
 
-  useEffect(() => () => stopNoise(), [])
-
-  const switchMode = (m) => {
-    completedRef.current = false
-    setMode(m)
-    setRemaining(DUR[m])
-    setRunning(false)
-    setPhase('idle')
-  }
-
-  const toggleRun = () => {
-    if (running) {
-      setRunning(false)
-      setPhase('paused')
-      return
-    }
-    if (phase === 'done') {
-      completedRef.current = false
-      setRemaining(DUR[mode])
-    }
-    setPhase('running')
+  const handleReset = () => {
+    doneRef.current = false
+    setRemaining(totalSec)
     setRunning(true)
-    playStart()
   }
 
-  const reset = () => {
-    completedRef.current = false
-    setRemaining(DUR[mode])
+  const handleFinishNow = () => {
+    doneRef.current = true
     setRunning(false)
-    setPhase('idle')
+    playChime('complete')
+    onCompleteTask(pomodoro.taskId, pomodoro.microtaskId)
   }
 
-  const isBreak = mode === 'break5'
-  const totalSec = DUR[mode]
-  const pct = ((totalSec - remaining) / totalSec) * 100
-  const R = 128
+  const progress = ((totalSec - remaining) / totalSec) * 100
+  const R = 136
   const C = 2 * Math.PI * R
-  const isDone = phase === 'done'
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-fog/95 p-4 backdrop-blur-md"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.24 }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#F6F7F4] px-6"
     >
-      <motion.div
-        className="w-full max-w-sm"
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: 6 }}
-        transition={spring}
+      {/* 右上角极隐蔽返回箭头（亦支持按 ESC 退出） */}
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t('pomo.back')}
+        title={`${t('pomo.back')} (Esc)`}
+        className="fixed right-6 top-6 flex h-9 w-9 items-center justify-center rounded-full text-mut/55 transition hover:bg-black/[0.04] hover:text-ink-soft"
       >
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-medium text-mut">
-            {isBreak ? t('pomo.break5') : t('pomo.current')}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-mut transition hover:bg-line/60 hover:text-ink"
-          >
-            <X size={18} />
-          </button>
-        </div>
+        <ArrowLeft size={18} />
+      </button>
 
-        <div className="mt-1 text-[16px] font-semibold text-ink">{pomodoro.taskName}</div>
-        <div className="text-[13px] text-mut">{pomodoro.microtaskLabel}</div>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.98 }}
+        transition={spring}
+        className="flex w-full max-w-md flex-col items-center text-center"
+      >
+        {/* 1. 上方：当前微任务标题 */}
+        <h1 className="max-w-sm text-[19px] font-medium leading-snug tracking-tight text-ink sm:text-[21px]">
+          {pomodoro.microtaskLabel}
+        </h1>
 
-        <SegmentedControl
-          id="pomo-mode"
-          value={mode}
-          onChange={switchMode}
-          className="mt-6"
-          options={MODES.map((m) => ({ value: m, label: t('pomo.' + m) }))}
-        />
-
-        <div className="relative mx-auto mt-8 flex h-64 w-64 items-center justify-center">
-          {/* 呼吸光晕：仅 transform / opacity */}
-          <motion.div
-            aria-hidden
-            className={'absolute inset-3 rounded-full blur-2xl ' + (isBreak ? 'bg-mb/25' : 'bg-brand/20')}
-            animate={
-              running
-                ? { scale: [1, 1.1, 1], opacity: [0.45, 0.95, 0.45] }
-                : { scale: 1, opacity: 0.3 }
-            }
-            transition={
-              running ? { duration: 4.2, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.5 }
-            }
-          />
-          <svg className="absolute inset-0 -rotate-90" viewBox="0 0 280 280">
-            <circle cx="140" cy="140" r={R} fill="none" stroke="#E8E8E2" strokeWidth="3" />
+        {/* 2. 中央：极简细线条深绿圆形进度环 + 超大号等宽倒计时（点击圆环轻触暂停/继续） */}
+        <button
+          type="button"
+          onClick={() => setRunning((v) => !v)}
+          className="group relative my-10 flex h-72 w-72 cursor-pointer items-center justify-center rounded-full focus:outline-none"
+        >
+          <svg className="absolute inset-0 -rotate-90" viewBox="0 0 300 300">
             <circle
-              cx="140"
-              cy="140"
+              cx="150"
+              cy="150"
               r={R}
               fill="none"
-              stroke={isBreak ? '#5B6F9A' : '#2F6F62'}
-              strokeWidth="4"
+              stroke="rgba(46, 107, 82, 0.11)"
+              strokeWidth="2.5"
+            />
+            <circle
+              cx="150"
+              cy="150"
+              r={R}
+              fill="none"
+              stroke="#2E6B52"
+              strokeWidth="3.5"
               strokeLinecap="round"
               strokeDasharray={C}
-              strokeDashoffset={C - (C * pct) / 100}
+              strokeDashoffset={C - (C * progress) / 100}
               className="transition-[stroke-dashoffset] duration-1000 ease-linear"
             />
           </svg>
-          <div className="relative text-center">
-            {isDone ? (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={spring}
-                className="flex flex-col items-center gap-1"
-              >
-                <span className="text-2xl">✦</span>
-                <span className="text-[15px] font-semibold text-ink">{t('pomo.doneTitle')}</span>
-              </motion.div>
-            ) : (
-              <div className="text-[64px] font-extralight tabular-nums leading-none tracking-tight text-ink">
-                {mmss(remaining)}
-              </div>
+
+          <div className="relative flex flex-col items-center">
+            <span className="text-[66px] font-extralight tabular-nums leading-none tracking-tight text-ink sm:text-[72px]">
+              {mmss(remaining)}
+            </span>
+            {!running && (
+              <span className="mt-3 text-[12.5px] text-mut">{t('pomo.paused')}</span>
             )}
-            <div className="mx-auto mt-3 max-w-[220px] text-[13px] text-mut">
-              {isDone
-                ? mode.startsWith('focus')
-                  ? t('pomo.doneDesc', { m: mode === 'focus25' ? 25 : 15 })
-                  : t('pomo.breakDone')
-                : t('pomo.' + mode)}
-            </div>
           </div>
-        </div>
+        </button>
 
-        <div className="mt-8 flex items-center justify-center gap-3">
+        {/* 3. 下方：仅留两个圆润胶囊按钮 —— 重置（白底）和 完成（浅绿底） */}
+        <div className="flex items-center justify-center gap-3.5">
           <button
             type="button"
-            onClick={reset}
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-black/[0.08] bg-white text-ink-soft transition hover:border-mut"
-            title={t('pomo.reset')}
+            onClick={handleReset}
+            className="min-w-[104px] rounded-full border border-black/[0.07] bg-white px-6 py-2.5 text-[14.5px] font-medium text-ink-soft shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-paper hover:text-ink"
           >
-            <RotateCcw size={18} />
+            {t('pomo.reset')}
           </button>
-          <motion.button
-            type="button"
-            onClick={toggleRun}
-            whileTap={{ scale: 0.93 }}
-            transition={spring}
-            className="flex h-16 w-16 items-center justify-center rounded-full bg-brand text-white shadow-[0_12px_28px_-10px_rgba(47,111,98,0.55)] transition-colors hover:bg-brand-deep"
-          >
-            {running ? <Pause size={26} /> : <Play size={26} fill="currentColor" className="ml-0.5" />}
-          </motion.button>
+
           <button
             type="button"
-            onClick={() => setNoise(toggleNoise())}
-            className={
-              'flex h-11 w-11 items-center justify-center rounded-full border transition ' +
-              (noise
-                ? 'border-mb bg-mb-soft text-mb-deep'
-                : 'border-black/[0.08] bg-white text-ink-soft hover:border-mut')
-            }
-            title={t('pomo.noise')}
+            onClick={handleFinishNow}
+            className="min-w-[104px] rounded-full bg-brand-soft px-6 py-2.5 text-[14.5px] font-semibold text-brand transition hover:bg-brand hover:text-white"
           >
-            {noise ? <Volume2 size={18} /> : <VolumeX size={18} />}
+            {t('pomo.complete')}
           </button>
         </div>
-
-        <div className="mt-5 text-center text-[12px] text-mut">{t('pomo.noise')} · Web Audio</div>
       </motion.div>
     </motion.div>
   )
